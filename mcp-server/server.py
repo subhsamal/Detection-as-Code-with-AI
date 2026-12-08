@@ -28,7 +28,7 @@ ERRORS = {'UNKNOWN_TOOL', 'INVALID_INPUT', 'DENIED_SCOPE', 'INVALID_CURSOR',
           'BACKEND_TIMEOUT'}
 DESCRIPTIONS = {
     RULE_TOOL: 'Return projected metadata for the approved detection rule.',
-    ALERT_TOOL: 'List projected alerts for the approved detection rule in a bounded UTC window (synthetic mode only).',
+    ALERT_TOOL: 'List projected alerts for the approved detection rule in a bounded UTC window.',
 }
 
 
@@ -136,10 +136,19 @@ def select_backend(args):
     if args.backend == 'synthetic':
         require(not args.keychain and all(value is None for value in settings), 'INVALID_LAUNCH_ARGUMENTS')
         return FakeBackend()
-    require(args.ca_file and args.expected_uuid and args.keychain != bool(args.password_file),
-            'INVALID_LAUNCH_ARGUMENTS')
+    if args.backend == 'elasticsearch-alert-probe':
+        require(args.ca_file and args.keychain and args.password_file is None and args.expected_uuid is None and
+                args.keychain_ready_file is not None, 'INVALID_LAUNCH_ARGUMENTS')
+    else:
+        require(args.ca_file and args.expected_uuid and args.keychain != bool(args.password_file),
+                'INVALID_LAUNCH_ARGUMENTS')
     # The shared Day 4 modules live in the repository, above this stdio entry point.
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    if args.backend == 'elasticsearch-alert-probe':
+        from tools.alert_probe import OneShotAlertBackend
+
+        return OneShotAlertBackend(args.ca_file)
+
     from tools.kibana import KibanaBackend
 
     return KibanaBackend(*settings, keychain=args.keychain)
@@ -156,7 +165,7 @@ def main():
     try:
         parser = Arguments(description=__doc__)
         parser.add_argument('--audit-directory', required=True)
-        parser.add_argument('--backend', choices=('synthetic', 'kibana'), default='synthetic')
+        parser.add_argument('--backend', choices=('synthetic', 'kibana', 'elasticsearch-alert-probe'), default='synthetic')
         parser.add_argument('--ca-file')
         source = parser.add_mutually_exclusive_group()
         source.add_argument('--password-file')
@@ -166,7 +175,8 @@ def main():
         args = parser.parse_args()
         backend = select_backend(args)
         if args.keychain_ready_file is not None:
-            require(args.backend == 'kibana' and args.keychain, 'INVALID_LAUNCH_ARGUMENTS')
+            require(args.backend in {'kibana', 'elasticsearch-alert-probe'} and args.keychain,
+                    'INVALID_LAUNCH_ARGUMENTS')
             backend.preauthorize_keychain()
             with args.keychain_ready_file.open('x'):
                 pass

@@ -93,7 +93,7 @@ the root Kibana route and exact Elasticsearch alias.
 | Principal proposal | Effective grants to verify before live use |
 |---|---|
 | `p1_mcp_rule_reader` | Kibana feature `siem: ["read"]` in `default` only, with empty base, Elasticsearch cluster, indices and run-as grants. Day 4 exercised this role shape for a single-rule GET. Kibana feature grants remain space-scoped. The application narrows the permitted rule ID. |
-| `p1_mcp_alert_reader` | Elasticsearch index `read` on the exact `.alerts-security.alerts-default` alias only. No cluster, run-as or Kibana application grant. Leave restricted-index access disabled. Do not grant metadata access just to inspect mappings. Have an authorized setup identity check mappings separately. Confirm that exact-alias access works on the installed build before enabling this tool. |
+| `p1_day5_alert_reader` | Elasticsearch index `read` on the exact `.alerts-security.alerts-default` alias only. No cluster, run-as or Kibana application grant. Leave restricted-index access disabled. Do not grant metadata access just to inspect mappings. Have an authorized setup identity check mappings separately. Confirm that exact-alias access works on the installed build before enabling this tool. |
 
 The Day 4 reader has no Elasticsearch index grants. The Day 2 operator and
 the canary writer have broader capabilities than this server needs. Keep
@@ -177,3 +177,56 @@ reviewed target and grant summary, then **RECORD AFTER** for the projected
 disabled rule, one redacted alert page and audit outcome. Keep terminal
 credential setup, raw request/response data and private paths off screen.
 Preserve existing footage and avoid repeating a live read for recording.
+
+## Phase 3B offline adapter and Elasticsearch 8.13 acceptance gate
+
+The alert adapter builds the fixed Elasticsearch search request and validates
+and projects its response. The MCP test composes it with the existing rule
+interface through an injected fake POST transport. Production CLI choices keep
+their current behavior. The production HTTPS transport is implemented and
+mock-tested. A separate one-shot CLI mode stages the first live MCP alert
+validation behind interactive confirmation and a one-search server gate. It uses the pinned HTTP client with CA and
+IP identity verification, no redirects or retries, a 10-second total deadline,
+and a 256 KiB streamed response cap. See the [compatibility runbook](day5-alert-compatibility.md)
+for the commands that require separate live approval.
+
+Before approving any live alert read, use this checklist.
+
+1. Have an authorized setup operator confirm the installed Elasticsearch build,
+   CA and origin, and resolve the exact `.alerts-security.alerts-default` alias.
+   Record whether it is treated as restricted on the installed build. Review
+   a separate alert reader with only index `read` on that exact alias. Verify
+   effective privileges for that alias and absence of write, run-as, cluster,
+   Kibana, other-space and concrete backing-index grants. Do not broaden the
+   grant if exact-alias access fails. The privilege check is a prerequisite
+   rather than proof that the search route works.
+2. Have the setup operator confirm field capabilities and mappings across the
+   backing indices behind that alias. Verify a consistent `@timestamp` date
+   mapping and a single-valued `kibana.alert.uuid` keyword with doc values.
+   Field capabilities alone do not establish cardinality or uniqueness. Confirm
+   that each hit has a valid unique UUID or digest in the approved rule/window
+   by schema evidence or a separately approved bounded fixture check.
+3. After separate live approval, use the approved alert identity and bounded
+   historical window. Verify one exact-alias search and one continuation using
+   the returned `@timestamp` and `kibana.alert.uuid` sort values. Use two or more
+   matching synthetic alerts, including an equal-timestamp pair. Compare the
+   returned formatted timestamps to the projected timestamp and confirm strict
+   order and no duplicate or missing results against the known fixture set.
+   Keep the query and sort fixed across pages. Record only counts, outcomes,
+   build, sanitized mapping shape, and audit request IDs. Stop on denial,
+   unexpected sort format, missing values, partial shards, or unstable ordering.
+
+References: [Elasticsearch 8.13 privileges](https://www.elastic.co/guide/en/elasticsearch/reference/8.13/security-privileges.html),
+[field capabilities](https://www.elastic.co/guide/en/elasticsearch/reference/8.13/search-field-caps.html),
+and [search_after pagination](https://www.elastic.co/guide/en/elasticsearch/reference/8.13/paginate-search-results.html).
+
+The offline `verify_alert_readiness` check accepts sanitized, separately
+collected evidence for the build, resolved backing-index names, both sort
+field mappings per backing index, and the proposed reader's effective
+privileges. Fixture tests accept only the exact alias grant and reject
+broader grants, conflicting field types, disabled doc values, and incomplete
+backing-index coverage. The check has no network access. Passing the check on
+fixtures does not establish installed-cluster permissions or alert UUID
+uniqueness. Kibana 8.13.0 declares the alert UUID as a keyword and the
+timestamp as a date. Both are required and single-valued in the tagged field
+map. [Kibana 8.13.0 alert field map](https://github.com/elastic/kibana/blob/v8.13.0/packages/kbn-alerts-as-data-utils/src/field_maps/alert_field_map.ts#L185)

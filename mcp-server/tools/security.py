@@ -19,6 +19,8 @@ EXPIRY = 300
 SEVERITIES = ('low', 'medium', 'high', 'critical')
 STATUSES = ('open', 'acknowledged', 'closed')
 UTC_PATTERN = r'^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?Z$'
+# Kibana 8.13 ES|QL alerts use object-hash's lowercase SHA-1 hex identifier.
+ALERT_ID_PATTERN = r'^(?:[0-9a-f]{40}|[0-9a-f]{64}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$'
 RULE_TOOL = 'get_detection_rule'
 ALERT_TOOL = 'list_detection_alerts'
 SCOPE = {'space': {'type': 'string', 'const': SPACE}, 'rule_id': {'type': 'string', 'const': RULE_ID}}
@@ -52,9 +54,7 @@ OUTPUT_SCHEMAS = {
     }),
     ALERT_TOOL: object_schema({
         'alerts': {'type': 'array', 'maxItems': 50, 'items': object_schema({
-            'alert_id': {'type': 'string', 'pattern': (
-                r'^(?:[0-9a-f]{64}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$'
-            )},
+            'alert_id': {'type': 'string', 'pattern': ALERT_ID_PATTERN},
             'timestamp': {'type': 'string', 'pattern': UTC_PATTERN},
             'rule_id': SCOPE['rule_id'],
             'workflow_status': {'type': 'string', 'enum': list(STATUSES)},
@@ -91,6 +91,10 @@ def stamp(value):
     return value.isoformat(timespec='microseconds').replace('+00:00', 'Z')
 
 
+def valid_alert_id(value):
+    return type(value) is str and re.fullmatch(ALERT_ID_PATTERN, value) is not None
+
+
 def canonical_uuid(value):
     try:
         return type(value) is str and len(value) == 36 and str(UUID(value)) == value
@@ -117,10 +121,22 @@ def validate(name, args):
     return start, end, limit
 
 
+class ProjectionFault(Fault):
+    def __init__(self, field):
+        super().__init__('INVALID_RESPONSE')
+        self.field = field
+
+
+def require_projected(condition, field):
+    if not condition:
+        raise ProjectionFault(field)
+
+
 def priority(data):
     score = data['risk_score']
-    require(data['severity'] in SEVERITIES and type(score) in (int, float) and
-            0 <= score <= 100 and math.isfinite(score), 'INVALID_RESPONSE')
+    require_projected(data['severity'] in SEVERITIES, 'severity')
+    require_projected(type(score) in (int, float) and 0 <= score <= 100 and math.isfinite(score),
+                      'risk_score')
     return {'severity': data['severity'], 'risk_score': score}
 
 
@@ -134,11 +150,15 @@ def rule_projection(data):
 
 
 def alert_projection(data, start, end):
-    timestamp = utc(data['timestamp'], 'INVALID_RESPONSE')
+    try:
+        timestamp = utc(data['timestamp'], 'INVALID_RESPONSE')
+    except Fault:
+        raise ProjectionFault('timestamp_format') from None
+    require_projected(start <= timestamp < end, 'timestamp_window')
     alert_id = data['alert_id']
-    require(start <= timestamp < end and type(alert_id) is str and
-            (canonical_uuid(alert_id) or (len(alert_id) == 64 and re.fullmatch(r'[0-9a-f]{64}', alert_id))) and
-            data['rule_id'] == RULE_ID and data['workflow_status'] in STATUSES, 'INVALID_RESPONSE')
+    require_projected(valid_alert_id(alert_id), 'alert_id')
+    require_projected(data['rule_id'] == RULE_ID, 'rule_id')
+    require_projected(data['workflow_status'] in STATUSES, 'workflow_status')
     return {'alert_id': alert_id, 'timestamp': stamp(timestamp), 'rule_id': RULE_ID,
             'workflow_status': data['workflow_status'], **priority(data)}
 

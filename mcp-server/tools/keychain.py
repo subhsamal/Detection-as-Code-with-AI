@@ -10,6 +10,8 @@ from tools.security import require
 SERVICE = b'P1 Day 5 Elasticsearch reader'
 READER = 'p1_detection_reader'
 ACCOUNT = READER.encode('ascii')
+ALERT_SERVICE = b'P1 Day 5 Elasticsearch alert reader'
+ALERT_READER = 'p1_day5_alert_reader'
 ERROR = 'CREDENTIAL_UNAVAILABLE'
 REF = c.c_void_p
 UINT = c.c_uint32
@@ -23,6 +25,14 @@ def bind(library, name, result, *arguments):
 
 
 def read_keychain_password():
+    return _read(SERVICE, ACCOUNT)
+
+
+def read_alert_keychain_password():
+    return _read(ALERT_SERVICE, ALERT_READER.encode('ascii'))
+
+
+def _read(service, account):
     require(sys.platform == 'darwin', ERROR)
     security = c.CDLL('/System/Library/Frameworks/Security.framework/Security')
     core = c.CDLL('/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation')
@@ -44,7 +54,7 @@ def read_keychain_password():
                 login.name in {'login.keychain-db', 'login.keychain'}, ERROR)
 
         size, data = UINT(), REF()
-        status = find(keychain, len(SERVICE), SERVICE, len(ACCOUNT), ACCOUNT,
+        status = find(keychain, len(service), service, len(account), account,
                       c.byref(size), c.byref(data), None)
         require(status == 0, ERROR)
         try:

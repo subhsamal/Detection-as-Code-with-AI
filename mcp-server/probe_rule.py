@@ -18,13 +18,13 @@ from tools.security import RULE_ID, RULE_TOOL, SPACE, require, rule_projection
 REVIEWED_UUID = '3c4ab643-839d-4d94-a2f5-8743aa4b097f'
 
 
-async def read_once(launch):
+async def read_once(launch, tool=RULE_TOOL, arguments=None):
     with anyio.fail_after(15):
         async with Client(launch) as client:
-            return await client.call_tool(RULE_TOOL, {'space': SPACE, 'rule_id': RULE_ID})
+            return await client.call_tool(tool, arguments if arguments is not None else {'space': SPACE, 'rule_id': RULE_ID})
 
 
-async def authorize_then_read(launch):
+async def authorize_then_read(launch, *, read=read_once, endpoint='Kibana', answer='retry', operation='one GET'):
     require(sys.stdin.isatty(), 'INTERACTIVE_TERMINAL_REQUIRED')
     timed_out = False
     with TemporaryDirectory(prefix='p1-mcp-keychain-ready-') as directory:
@@ -36,15 +36,15 @@ async def authorize_then_read(launch):
                 while not ready.is_file():
                     await anyio.sleep(0.1)
             require(not waiting.cancel_called, 'KEYCHAIN_AUTHORIZATION_TIMEOUT')
-            print('KEYCHAIN_READY | no Kibana request sent', file=sys.stderr, flush=True)
+            print(f'KEYCHAIN_READY | no {endpoint} request sent', file=sys.stderr, flush=True)
 
             @asynccontextmanager
             async def connected_stdio():
                 yield streams
 
-            if input('After live approval, type retry to send one GET (anything else stops): ') == 'retry':
+            if input(f'After live approval, type {answer} to send {operation} (anything else stops): ') == answer:
                 try:
-                    return await read_once(connected_stdio())
+                    return await read(connected_stdio())
                 except TimeoutError:
                     timed_out = True
     if timed_out:
