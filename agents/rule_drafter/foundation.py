@@ -146,7 +146,9 @@ def validate_proposal(raw):
     for term in terms:
         exact_keys(term, {'field', 'op', 'value'}, 'INVALID_PREDICATES')
         name, op, value = term['field'], term['op'], term['value']
-        require(type(name) is str and name in FIELDS and name not in parsed, 'UNAPPROVED_FIELD')
+        require(type(name) is str, 'INVALID_FIELD_TYPE')
+        require(name in FIELDS, 'UNAPPROVED_FIELD_IDENTIFIER')
+        require(name not in parsed, 'DUPLICATE_FIELD_IDENTIFIER')
         kind, allowed = FIELDS[name]
         require(op in ('eq', 'in') and (kind == 'keyword' or op == 'eq'), 'UNAPPROVED_OPERATOR')
         require(op == 'eq' or type(value) is list and 1 < len(value) <= len(allowed), 'INVALID_LITERAL')
@@ -212,12 +214,23 @@ def evaluate_fixture(plan, event):
 
 
 def draft(raw):
-    """Select the only public provider and attach its trusted provenance."""
+    """Use the fake provider by default and attach its trusted provenance."""
     result = _draft(raw, FakeProvider())
     if result['status'] == 'draft_ready':
         result['provenance']['provider_id'] = FAKE_PROVIDER_ID
     return result
 
+
+
+def draft_ollama(raw):
+    """Explicitly select the fixed local model, with host-owned provenance."""
+    from .ollama import MODEL, MODEL_DIGEST, PROMPT_VERSION, PROVIDER_ID, OllamaProvider
+
+    result = _draft(raw, OllamaProvider())
+    if result['status'] == 'draft_ready':
+        result['provenance'].update(provider_id=PROVIDER_ID, model=MODEL,
+                                    model_digest=MODEL_DIGEST, prompt_version=PROMPT_VERSION)
+    return result
 
 def _draft(raw, provider: ProposalProvider):
     """Internal adapter boundary for the fixed host selection and trusted tests."""
